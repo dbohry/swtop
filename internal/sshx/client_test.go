@@ -159,3 +159,71 @@ func TestSSHCommandDefaultPort(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// dropServer accepts TCP connections and behaves per mode, then closes.
+func dropServer(t *testing.T, mode string, hostSigner ssh.Signer) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				switch mode {
+				case "before-banner":
+					if tc, ok := c.(*net.TCPConn); ok {
+						tc.SetLinger(0) // RST, like a blocklist would
+					}
+				case "after-banner":
+					c.Write([]byte("SSH-2.0-OpenSSH_7.4\r\n"))
+					buf := make([]byte, 4096)
+					c.Read(buf)
+				case "during-auth":
+					cfg := &ssh.ServerConfig{
+						ServerVersion: "SSH-2.0-OpenSSH_7.4",
+						PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+							c.Close()
+							return nil, os.ErrPermission
+						},
+					}
+					cfg.AddHostKey(hostSigner)
+					ssh.NewServerConn(c, cfg)
+				}
+			}(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestHandshakeDropIsExplained(t *testing.T) {
+	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
+	hostSigner, _ := ssh.NewSignerFromKey(hostPriv)
+
+	cases := map[string]string{
+		"before-banner": "before sending its SSH banner",
+		"after-banner":  `"SSH-2.0-OpenSSH_7.4" dropped the connection during key exchange`,
+		"during-auth":   `"SSH-2.0-OpenSSH_7.4" dropped the connection during authentication`,
+	}
+	for mode, want := range cases {
+		t.Run(mode, func(t *testing.T) {
+			idPath, _ := clientKey(t, t.TempDir())
+			port := dropServer(t, mode, hostSigner)
+			addr := "127.0.0.1:" + strconv.Itoa(port)
+			setupHome(t, knownhosts.Line([]string{knownhosts.Normalize(addr)}, hostSigner.PublicKey()))
+
+			c := New(Config{Host: "127.0.0.1", Port: port, User: "u", IdentityFile: idPath, Timeout: 2 * time.Second})
+			defer c.Close()
+			_, err := c.Run("true")
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("want error containing %q, got: %v", want, err)
+			}
+		})
+	}
+}

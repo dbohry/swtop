@@ -68,18 +68,52 @@ func (c *Collector) pollNode(n config.NodeConfig, stop <-chan struct{}) {
 	ticker := time.NewTicker(c.interval)
 	defer ticker.Stop()
 
-	c.runOnce(n, client, &prev)
+	// After a failure, back off exponentially (capped) instead of reconnecting
+	// every tick: hammering a host with failing SSH handshakes is what gets a
+	// client IP auto-blacklisted (fail2ban, NAS "defender" features, ...).
+	failures := 0
+	var nextAttempt time.Time
+	attempt := func() {
+		if time.Now().Before(nextAttempt) {
+			return
+		}
+		if c.runOnce(n, client, &prev) {
+			failures = 0
+			nextAttempt = time.Time{}
+			return
+		}
+		failures++
+		nextAttempt = time.Now().Add(backoff(c.interval, failures))
+	}
+
+	attempt()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
-			c.runOnce(n, client, &prev)
+			attempt()
 		}
 	}
 }
 
-func (c *Collector) runOnce(n config.NodeConfig, client *sshx.Client, prev **probe.Sample) {
+const maxBackoff = time.Minute
+
+// backoff returns the wait before retrying after the given number of
+// consecutive failures: one poll interval for the first failure, doubling
+// each time up to maxBackoff.
+func backoff(interval time.Duration, failures int) time.Duration {
+	d := interval
+	for i := 1; i < failures && d < maxBackoff; i++ {
+		d *= 2
+	}
+	if d > maxBackoff {
+		d = maxBackoff
+	}
+	return d
+}
+
+func (c *Collector) runOnce(n config.NodeConfig, client *sshx.Client, prev **probe.Sample) bool {
 	script := probe.ServerScript
 	if n.Docker {
 		script = probe.Script
@@ -94,7 +128,7 @@ func (c *Collector) runOnce(n config.NodeConfig, client *sshx.Client, prev **pro
 		c.mu.Unlock()
 		c.publish()
 		*prev = nil
-		return
+		return false
 	}
 
 	host, containers, processes, sample := probe.Parse(output, *prev)
@@ -110,6 +144,7 @@ func (c *Collector) runOnce(n config.NodeConfig, client *sshx.Client, prev **pro
 	}
 	c.mu.Unlock()
 	c.publish()
+	return true
 }
 
 func (c *Collector) publish() {

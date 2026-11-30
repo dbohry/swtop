@@ -227,11 +227,30 @@ func (c *Client) dial(addr string, preferredHostKeyAlgos []string) (*ssh.Client,
 	if err != nil {
 		return nil, err
 	}
-	conn, err := ssh.Dial("tcp", addr, cfg)
+	raw, err := net.DialTimeout("tcp", addr, cfg.Timeout)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	return conn, nil
+	trace := &handshakeTrace{}
+	inner := cfg.HostKeyCallback
+	cfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		trace.markHostKey()
+		return inner(hostname, remote, key)
+	}
+	if cfg.Timeout > 0 {
+		// ssh.Dial's Timeout only covers the TCP connect; bound the handshake too.
+		_ = raw.SetDeadline(time.Now().Add(cfg.Timeout))
+	}
+	sshConn, chans, reqs, err := ssh.NewClientConn(&tracingConn{Conn: raw, trace: trace}, addr, cfg)
+	if err != nil {
+		raw.Close()
+		if isConnDrop(err) {
+			err = trace.explain(err, c.cfg)
+		}
+		return nil, fmt.Errorf("dial %s: %w", addr, err)
+	}
+	_ = raw.SetDeadline(time.Time{})
+	return ssh.NewClient(sshConn, chans, reqs), nil
 }
 
 func (c *Client) ensure() (*ssh.Client, error) {
