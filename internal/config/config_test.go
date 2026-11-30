@@ -163,3 +163,28 @@ func TestSSHTimeoutDefault(t *testing.T) {
 		t.Fatalf("timeout = %v", cfg.SSH.Timeout.AsDuration())
 	}
 }
+
+func TestClientVersion(t *testing.T) {
+	cfg, err := loadString(t, `
+ssh:
+  user: pi
+servers:
+  - name: a
+    address: 10.0.0.1
+  - name: b
+    address: 10.0.0.2
+    client_version: SSH-2.0-OpenSSH_9.6
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Servers[0].ClientVersion; got != DefaultClientVersion {
+		t.Fatalf("a: %q", got)
+	}
+	if got := cfg.Servers[1].ClientVersion; got != "SSH-2.0-OpenSSH_9.6" {
+		t.Fatalf("b: %q", got)
+	}
+	if _, err := loadString(t, "servers:\n  - address: 10.0.0.1\n    client_version: swtop\n"); err == nil {
+		t.Fatal("expected invalid client_version error")
+	}
+}

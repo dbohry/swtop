@@ -56,11 +56,12 @@ func (c *Collector) Run(stop <-chan struct{}) {
 
 func (c *Collector) pollNode(n config.NodeConfig, stop <-chan struct{}) {
 	client := sshx.New(sshx.Config{
-		Host:         n.Address,
-		Port:         n.Port,
-		User:         n.User,
-		IdentityFile: n.IdentityFile,
-		Timeout:      c.timeout,
+		Host:          n.Address,
+		Port:          n.Port,
+		User:          n.User,
+		IdentityFile:  n.IdentityFile,
+		Timeout:       c.timeout,
+		ClientVersion: n.ClientVersion,
 	})
 	defer client.Close()
 

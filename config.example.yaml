@@ -10,6 +10,10 @@ ssh:
   identity_file: ~/.ssh/id_rsa
   port: 22
   timeout: 5s
+  # SSH identification string swtop sends (default "SSH-2.0-swtop"). Some
+  # NAS/IDS filters reset connections from unknown clients; if a host resets
+  # swtop but plain `ssh` works, try an OpenSSH-style value here or per host.
+  # client_version: SSH-2.0-OpenSSH_9.6
 
 # Every node in your swarm cluster that you want swtop to monitor.
 # Each node is polled independently over its own SSH connection; there is

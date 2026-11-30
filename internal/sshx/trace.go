@@ -57,10 +57,16 @@ func (t *handshakeTrace) explain(err error, cfg Config) error {
 	defer t.mu.Unlock()
 	switch {
 	case !t.bannerDone:
-		return fmt.Errorf("%w (the server closed the connection before sending its SSH banner — "+
-			"something on the host is refusing this client before SSH even starts: an IP block/auto-blacklist "+
-			"(e.g. ASUSTOR ADM Defender, fail2ban), a firewall, hosts.deny, or sshd MaxStartups. "+
-			"Compare with `%s` from this same machine)", err, sshCommand(cfg))
+		ident := cfg.ClientVersion
+		if ident == "" {
+			ident = "SSH-2.0-Go"
+		}
+		return fmt.Errorf("%w (the server dropped the connection before its SSH banner was received, "+
+			"i.e. on connect or right after reading swtop's identification %q. If `%s` works from this "+
+			"same machine, a filter on the host is likely rejecting that identification: try setting "+
+			"client_version (e.g. to an OpenSSH-style string). Otherwise look for an IP block/auto-blacklist "+
+			"(e.g. ASUSTOR ADM Defender, fail2ban), a firewall, hosts.deny, or sshd MaxStartups)",
+			err, ident, sshCommand(cfg))
 	case !t.hostKeySeen:
 		return fmt.Errorf("%w (server %q dropped the connection during key exchange — usually no "+
 			"common key-exchange/cipher/host-key algorithm with this client; `%s -vv` shows what the "+

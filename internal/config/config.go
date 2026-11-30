@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -32,7 +33,15 @@ type SSHDefaults struct {
 	IdentityFile string   `yaml:"identity_file"`
 	Port         int      `yaml:"port"`
 	Timeout      Duration `yaml:"timeout"`
+	// ClientVersion is the SSH identification string swtop sends. Some
+	// intrusion filters reset connections from the Go SSH library's default
+	// ("SSH-2.0-Go"), so swtop identifies itself instead.
+	ClientVersion string `yaml:"client_version"`
 }
+
+// DefaultClientVersion is the SSH identification string used unless
+// overridden by ssh.client_version or a host's client_version.
+const DefaultClientVersion = "SSH-2.0-swtop"
 
 type NodeConfig struct {
 	Name         string `yaml:"name"`
@@ -41,6 +50,8 @@ type NodeConfig struct {
 	User         string `yaml:"user"`
 	IdentityFile string `yaml:"identity_file"`
 	Port         int    `yaml:"port"`
+	// ClientVersion overrides ssh.client_version for this host.
+	ClientVersion string `yaml:"client_version"`
 
 	Docker bool `yaml:"-"`
 }
@@ -56,9 +67,10 @@ func defaults() Config {
 	return Config{
 		PollInterval: Duration(2 * time.Second),
 		SSH: SSHDefaults{
-			User:    "root",
-			Port:    22,
-			Timeout: Duration(5 * time.Second),
+			User:          "root",
+			Port:          22,
+			Timeout:       Duration(5 * time.Second),
+			ClientVersion: DefaultClientVersion,
 		},
 	}
 }
@@ -138,6 +150,17 @@ func applyDefaults(nodes []NodeConfig, ssh SSHDefaults, docker bool) error {
 		}
 		if n.IdentityFile == "" {
 			n.IdentityFile = ssh.IdentityFile
+		}
+		if n.ClientVersion == "" {
+			n.ClientVersion = ssh.ClientVersion
+		}
+		if n.ClientVersion == "" {
+			n.ClientVersion = DefaultClientVersion
+		}
+		if !strings.HasPrefix(n.ClientVersion, "SSH-2.0-") || strings.ContainsAny(n.ClientVersion, "\r\n") ||
+			len(n.ClientVersion) > 253 {
+			return fmt.Errorf("host %q: client_version %q must start with \"SSH-2.0-\" and fit on one line",
+				n.Name, n.ClientVersion)
 		}
 		n.Docker = docker
 	}

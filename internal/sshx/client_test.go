@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -207,7 +208,7 @@ func TestHandshakeDropIsExplained(t *testing.T) {
 	hostSigner, _ := ssh.NewSignerFromKey(hostPriv)
 
 	cases := map[string]string{
-		"before-banner": "before sending its SSH banner",
+		"before-banner": "before its SSH banner was received",
 		"after-banner":  `"SSH-2.0-OpenSSH_7.4" dropped the connection during key exchange`,
 		"during-auth":   `"SSH-2.0-OpenSSH_7.4" dropped the connection during authentication`,
 	}
@@ -225,5 +226,82 @@ func TestHandshakeDropIsExplained(t *testing.T) {
 				t.Fatalf("want error containing %q, got: %v", want, err)
 			}
 		})
+	}
+}
+
+// goFilterProxy mimics an intrusion filter: it peeks at the client's SSH
+// identification and resets the connection if it is the Go default,
+// otherwise it forwards to backend.
+func goFilterProxy(t *testing.T, backend int) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				var line []byte
+				b := make([]byte, 1)
+				for len(line) < 256 {
+					if _, err := c.Read(b); err != nil {
+						return
+					}
+					line = append(line, b[0])
+					if b[0] == '\n' {
+						break
+					}
+				}
+				if strings.HasPrefix(string(line), "SSH-2.0-Go") {
+					c.(*net.TCPConn).SetLinger(0)
+					return
+				}
+				up, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(backend))
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				up.Write(line)
+				done := make(chan struct{}, 2)
+				go func() { io.Copy(up, c); done <- struct{}{} }()
+				go func() { io.Copy(c, up); done <- struct{}{} }()
+				<-done
+			}(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestClientVersionAvoidsGoFilter(t *testing.T) {
+	idPath, pub := clientKey(t, t.TempDir())
+	hostKey, backend := startServer(t, pub)
+	port := goFilterProxy(t, backend)
+	addr := "127.0.0.1:" + strconv.Itoa(port)
+	setupHome(t, knownhosts.Line([]string{knownhosts.Normalize(addr)}, hostKey))
+
+	base := Config{Host: "127.0.0.1", Port: port, User: "u", IdentityFile: idPath, Timeout: 2 * time.Second}
+
+	goDefault := New(base)
+	defer goDefault.Close()
+	if _, err := goDefault.Run("true"); err == nil {
+		t.Fatal("expected the filter to reset the Go-default client")
+	}
+
+	withVersion := base
+	withVersion.ClientVersion = "SSH-2.0-swtop"
+	c := New(withVersion)
+	defer c.Close()
+	out, err := c.Run("true")
+	if err != nil {
+		t.Fatalf("run with client version: %v", err)
+	}
+	if strings.TrimSpace(out) != "ok" {
+		t.Fatalf("out=%q", out)
 	}
 }

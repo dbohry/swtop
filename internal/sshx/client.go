@@ -22,6 +22,9 @@ type Config struct {
 	User         string
 	IdentityFile string
 	Timeout      time.Duration
+	// ClientVersion is the SSH identification string; empty means the Go
+	// library default ("SSH-2.0-Go").
+	ClientVersion string
 }
 
 type Client struct {
@@ -219,6 +222,7 @@ func buildConfig(cfg Config, preferredHostKeyAlgos []string) (*ssh.ClientConfig,
 		HostKeyCallback:   hkcb,
 		HostKeyAlgorithms: hostKeyAlgorithms(preferredHostKeyAlgos),
 		Timeout:           cfg.Timeout,
+		ClientVersion:     cfg.ClientVersion,
 	}, nil
 }
 

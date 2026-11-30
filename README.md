@@ -68,8 +68,15 @@ The **Cluster** view consolidates only the swarm `nodes`. When plain `servers` a
        user: dbohry
        port: 38833
    ```
-   `address: 192.168.178.9:38833` works too. Trust it once with `ssh -p 38833 dbohry@192.168.178.9` (OpenSSH records it in
+   `address: 192.168.178.9:38833` works too.
+
+   Trust it once with `ssh -p 38833 dbohry@192.168.178.9` (OpenSSH records it in
    `known_hosts` as `[192.168.178.9]:38833`, which is what swtop looks up).
+
+   If a host resets swtop's connection while plain `ssh` to it works, a filter on
+   that host is probably rejecting swtop's SSH identification string. Set
+   `client_version` (under `ssh` or on the host) to an OpenSSH-style value such as
+   `SSH-2.0-OpenSSH_9.6`.
 
    `nodes` are Docker/Swarm hosts (`docker stats`/`docker ps` are polled, containers
    show up in the UI). `servers` are plain SSH boxes monitored for resources only —
