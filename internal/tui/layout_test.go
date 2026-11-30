@@ -198,3 +198,38 @@ func TestOverviewsForSingleKindSetups(t *testing.T) {
 		t.Errorf("servers-only overviews = %v, want [All]", got)
 	}
 }
+
+func TestUnreachableErrorIsWrappedNotTruncated(t *testing.T) {
+	m := New(nil)
+	m.width = 80
+	errMsg := "dial 192.168.178.9:38833: ssh: handshake failed: ssh: unable to authenticate, " +
+		"attempted methods [none publickey], no supported methods remain"
+	out := m.renderNodeHeader(model.NodeSnapshot{Name: "asustor", Address: "192.168.178.9", Err: errMsg})
+	for _, line := range strings.Split(out, "\n") {
+		if w := lipgloss.Width(line); w > 80 {
+			t.Fatalf("line wider than terminal (%d): %q", w, line)
+		}
+	}
+	flat := strings.Join(strings.Fields(stripANSI(out)), " ")
+	for _, want := range []string{"unable to authenticate", "no supported methods remain"} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("error text %q missing from output:\n%s", want, out)
+		}
+	}
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	esc := false
+	for _, r := range s {
+		switch {
+		case r == '\x1b':
+			esc = true
+		case esc && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'):
+			esc = false
+		case !esc && r != '│' && r != '╭' && r != '╮' && r != '╰' && r != '╯' && r != '─':
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}

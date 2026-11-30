@@ -130,14 +130,6 @@ func recordedHostKeyAlgorithms(err error) []string {
 func authMethods(identityFile string) ([]ssh.AuthMethod, error) {
 	var signers []ssh.Signer
 
-	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
-		if conn, err := net.Dial("unix", sock); err == nil {
-			if agentSigners, err := agent.NewClient(conn).Signers(); err == nil {
-				signers = append(signers, agentSigners...)
-			}
-		}
-	}
-
 	if identityFile != "" {
 		path := expandHome(identityFile)
 		key, err := os.ReadFile(path)
@@ -154,6 +146,28 @@ func authMethods(identityFile string) ([]ssh.AuthMethod, error) {
 			return nil, fmt.Errorf("parsing identity file %s: %w", path, err)
 		}
 		signers = append(signers, signer)
+	}
+
+	// Agent keys come after the configured identity_file, so the key the user
+	// explicitly chose is tried first; servers cap auth attempts (OpenSSH's
+	// MaxAuthTries defaults to 6) and a full agent can exhaust them otherwise.
+	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			if agentSigners, err := agent.NewClient(conn).Signers(); err == nil {
+				for _, as := range agentSigners {
+					dup := false
+					for _, s := range signers {
+						if bytes.Equal(s.PublicKey().Marshal(), as.PublicKey().Marshal()) {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						signers = append(signers, as)
+					}
+				}
+			}
+		}
 	}
 
 	if len(signers) == 0 {
