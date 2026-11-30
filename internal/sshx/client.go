@@ -44,7 +44,7 @@ func expandHome(path string) string {
 	return filepath.Join(home, strings.TrimPrefix(path, "~"))
 }
 
-func hostKeyCallback() (ssh.HostKeyCallback, error) {
+func hostKeyCallback(cfg Config) (ssh.HostKeyCallback, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -57,10 +57,35 @@ func hostKeyCallback() (ssh.HostKeyCallback, error) {
 	if err != nil {
 		return nil, err
 	}
-	return wrapHostKeyCallback(cb, known), nil
+	return wrapHostKeyCallback(cb, known, cfg), nil
 }
 
-func wrapHostKeyCallback(inner ssh.HostKeyCallback, knownHostsFile string) ssh.HostKeyCallback {
+// sshCommand returns the plain `ssh` invocation that reaches the same host/port
+// as cfg, so users can trust/verify a host by copy-pasting it.
+func sshCommand(cfg Config) string {
+	target := cfg.Host
+	if cfg.User != "" {
+		target = cfg.User + "@" + cfg.Host
+	}
+	if cfg.Port != 0 && cfg.Port != 22 {
+		return fmt.Sprintf("ssh -p %d %s", cfg.Port, target)
+	}
+	return "ssh " + target
+}
+
+// knownHostsEntry returns the known_hosts name for cfg's host, i.e. `host` on
+// port 22 or `[host]:port` otherwise, quoted so shells don't glob the brackets.
+func knownHostsEntry(cfg Config) string {
+	port := cfg.Port
+	if port == 0 {
+		port = 22
+	}
+	return "'" + knownhosts.Normalize(net.JoinHostPort(cfg.Host, strconv.Itoa(port))) + "'"
+}
+
+func wrapHostKeyCallback(inner ssh.HostKeyCallback, knownHostsFile string, cfg Config) ssh.HostKeyCallback {
+	sshCmd := sshCommand(cfg)
+	entry := knownHostsEntry(cfg)
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		err := inner(hostname, remote, key)
 		if err == nil {
@@ -72,16 +97,16 @@ func wrapHostKeyCallback(inner ssh.HostKeyCallback, knownHostsFile string) ssh.H
 		}
 		if len(keyErr.Want) == 0 {
 			return fmt.Errorf(
-				"host %s is not yet trusted in %s — run `ssh %s` once, verify the fingerprint, and accept it, then retry: %w",
-				hostname, knownHostsFile, hostname, err)
+				"host %s is not yet trusted in %s — run `%s` once, verify the fingerprint, and accept it, then retry: %w",
+				hostname, knownHostsFile, sshCmd, err)
 		}
 		return fmt.Errorf(
 			"host key for %s has CHANGED since it was last trusted (previously recorded at %s) — this can "+
 				"mean the host was reinstalled or its IP was reassigned to a different machine, or it can mean "+
 				"a man-in-the-middle attack. Verify the new key's fingerprint with the node's owner/console "+
-				"first; if it's expected, remove the stale entry (`ssh-keygen -R %s -f %s`) and run `ssh %s` "+
+				"first; if it's expected, remove the stale entry (`ssh-keygen -R %s -f %s`) and run `%s` "+
 				"once to accept and trust the new key, then retry: %w",
-			hostname, keyErr.Want[0].String(), hostname, knownHostsFile, hostname, err)
+			hostname, keyErr.Want[0].String(), entry, knownHostsFile, sshCmd, err)
 	}
 }
 
@@ -169,7 +194,7 @@ func buildConfig(cfg Config, preferredHostKeyAlgos []string) (*ssh.ClientConfig,
 	if err != nil {
 		return nil, err
 	}
-	hkcb, err := hostKeyCallback()
+	hkcb, err := hostKeyCallback(cfg)
 	if err != nil {
 		return nil, err
 	}

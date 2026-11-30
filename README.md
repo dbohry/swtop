@@ -60,6 +60,16 @@ The **Cluster** view consolidates only the swarm `nodes`. When plain `servers` a
        address: 10.0.0.20
    ```
    A node/server can override `user`, `port`, or `identity_file` individually.
+   For example, a server reachable on a non-standard SSH port:
+   ```yaml
+   servers:
+     - name: asustor
+       address: 192.168.178.9
+       user: dbohry
+       port: 38833
+   ```
+   Trust it once with `ssh -p 38833 dbohry@192.168.178.9` (OpenSSH records it in
+   `known_hosts` as `[192.168.178.9]:38833`, which is what swtop looks up).
 
    `nodes` are Docker/Swarm hosts (`docker stats`/`docker ps` are polled, containers
    show up in the UI). `servers` are plain SSH boxes monitored for resources only —
