@@ -2,7 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -30,7 +33,15 @@ type SSHDefaults struct {
 	IdentityFile string   `yaml:"identity_file"`
 	Port         int      `yaml:"port"`
 	Timeout      Duration `yaml:"timeout"`
+	// ClientVersion is the SSH identification string swtop sends. Some
+	// intrusion filters reset connections from the Go SSH library's default
+	// ("SSH-2.0-Go"), so swtop identifies itself instead.
+	ClientVersion string `yaml:"client_version"`
 }
+
+// DefaultClientVersion is the SSH identification string used unless
+// overridden by ssh.client_version or a host's client_version.
+const DefaultClientVersion = "SSH-2.0-swtop"
 
 type NodeConfig struct {
 	Name         string `yaml:"name"`
@@ -39,6 +50,8 @@ type NodeConfig struct {
 	User         string `yaml:"user"`
 	IdentityFile string `yaml:"identity_file"`
 	Port         int    `yaml:"port"`
+	// ClientVersion overrides ssh.client_version for this host.
+	ClientVersion string `yaml:"client_version"`
 
 	Docker bool `yaml:"-"`
 }
@@ -54,9 +67,10 @@ func defaults() Config {
 	return Config{
 		PollInterval: Duration(2 * time.Second),
 		SSH: SSHDefaults{
-			User:    "root",
-			Port:    22,
-			Timeout: Duration(5 * time.Second),
+			User:          "root",
+			Port:          22,
+			Timeout:       Duration(5 * time.Second),
+			ClientVersion: DefaultClientVersion,
 		},
 	}
 }
@@ -94,6 +108,9 @@ func Load(path string) (*Config, error) {
 		seen[n.Name] = true
 	}
 
+	if cfg.SSH.Timeout.AsDuration() <= 0 {
+		cfg.SSH.Timeout = Duration(5 * time.Second)
+	}
 	if cfg.PollInterval.AsDuration() <= 0 {
 		cfg.PollInterval = Duration(2 * time.Second)
 	}
@@ -110,14 +127,40 @@ func applyDefaults(nodes []NodeConfig, ssh SSHDefaults, docker bool) error {
 		if n.Address == "" {
 			return fmt.Errorf("host %q is missing an address", n.Name)
 		}
+		// Accept "host:port" (or "[v6]:port") in address as a shorthand for
+		// the port field.
+		if host, portStr, err := net.SplitHostPort(n.Address); err == nil {
+			p, err := strconv.Atoi(portStr)
+			if err != nil || p <= 0 || p > 65535 {
+				return fmt.Errorf("host %q has an invalid port in address %q", n.Name, n.Address)
+			}
+			if n.Port != 0 && n.Port != p {
+				return fmt.Errorf("host %q sets port %d but address %q says %d", n.Name, n.Port, n.Address, p)
+			}
+			n.Address, n.Port = host, p
+		}
 		if n.User == "" {
 			n.User = ssh.User
 		}
 		if n.Port == 0 {
 			n.Port = ssh.Port
 		}
+		if n.Port <= 0 || n.Port > 65535 {
+			return fmt.Errorf("host %q has an invalid port %d", n.Name, n.Port)
+		}
 		if n.IdentityFile == "" {
 			n.IdentityFile = ssh.IdentityFile
+		}
+		if n.ClientVersion == "" {
+			n.ClientVersion = ssh.ClientVersion
+		}
+		if n.ClientVersion == "" {
+			n.ClientVersion = DefaultClientVersion
+		}
+		if !strings.HasPrefix(n.ClientVersion, "SSH-2.0-") || strings.ContainsAny(n.ClientVersion, "\r\n") ||
+			len(n.ClientVersion) > 253 {
+			return fmt.Errorf("host %q: client_version %q must start with \"SSH-2.0-\" and fit on one line",
+				n.Name, n.ClientVersion)
 		}
 		n.Docker = docker
 	}

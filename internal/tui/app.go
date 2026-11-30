@@ -380,7 +380,14 @@ func (m Model) renderNodeHeader(n model.NodeSnapshot) string {
 		if n.Err != "" {
 			msg += ": " + n.Err
 		}
-		return renderBox(title, colorRed, width, []string{errStyle.Render(msg)}) + "\n"
+		inner := width - 4
+		if inner < 1 {
+			inner = 1
+		}
+		// Wrap rather than truncate: the useful part of an SSH error (the
+		// actual reason) is at the end of a long message.
+		wrapped := strings.Split(errStyle.Width(inner).Render(msg), "\n")
+		return renderBox(title, colorRed, width, wrapped) + "\n"
 	}
 
 	inner := width - 4
