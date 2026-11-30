@@ -68,7 +68,7 @@ The **Cluster** view consolidates only the swarm `nodes`. When plain `servers` a
        user: dbohry
        port: 38833
    ```
-   Trust it once with `ssh -p 38833 dbohry@192.168.178.9` (OpenSSH records it in
+   `address: 192.168.178.9:38833` works too. Trust it once with `ssh -p 38833 dbohry@192.168.178.9` (OpenSSH records it in
    `known_hosts` as `[192.168.178.9]:38833`, which is what swtop looks up).
 
    `nodes` are Docker/Swarm hosts (`docker stats`/`docker ps` are polled, containers

@@ -12,6 +12,7 @@ import (
 
 type Collector struct {
 	interval time.Duration
+	timeout  time.Duration
 	nodes    []config.NodeConfig
 
 	mu    sync.Mutex
@@ -31,6 +32,7 @@ func New(cfg *config.Config) *Collector {
 	}
 	return &Collector{
 		interval: cfg.PollInterval.AsDuration(),
+		timeout:  cfg.SSH.Timeout.AsDuration(),
 		nodes:    nodes,
 		state:    state,
 		out:      make(chan model.ClusterSnapshot, 1),
@@ -58,7 +60,7 @@ func (c *Collector) pollNode(n config.NodeConfig, stop <-chan struct{}) {
 		Port:         n.Port,
 		User:         n.User,
 		IdentityFile: n.IdentityFile,
-		Timeout:      5 * time.Second,
+		Timeout:      c.timeout,
 	})
 	defer client.Close()
 

@@ -74,3 +74,92 @@ servers:
 		t.Fatal("expected error for duplicate name across nodes/servers")
 	}
 }
+
+func TestPerServerPortOverride(t *testing.T) {
+	yaml := `
+ssh:
+  user: pi
+  port: 22
+servers:
+  - name: server-1
+    address: 10.0.1.1
+  - name: asustor
+    address: 192.168.178.9
+    user: dbohry
+    port: 38833
+`
+	f, err := os.CreateTemp(t.TempDir(), "swtop-*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(yaml)
+	f.Close()
+
+	cfg, err := Load(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Servers[0]; got.Port != 22 || got.User != "pi" {
+		t.Fatalf("server-1: port=%d user=%q, want 22/pi", got.Port, got.User)
+	}
+	if got := cfg.Servers[1]; got.Port != 38833 || got.User != "dbohry" {
+		t.Fatalf("asustor: port=%d user=%q, want 38833/dbohry", got.Port, got.User)
+	}
+}
+
+func loadString(t *testing.T, yaml string) (*Config, error) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "swtop-*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(yaml)
+	f.Close()
+	return Load(f.Name())
+}
+
+func TestAddressWithPort(t *testing.T) {
+	cfg, err := loadString(t, `
+servers:
+  - name: asustor
+    address: 192.168.178.9:38833
+  - name: v6
+    address: "[fe80::1]:2222"
+  - name: plain-v6
+    address: "fe80::2"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		addr string
+		port int
+	}{{"192.168.178.9", 38833}, {"fe80::1", 2222}, {"fe80::2", 22}}
+	for i, w := range want {
+		if got := cfg.Servers[i]; got.Address != w.addr || got.Port != w.port {
+			t.Fatalf("server %d: %s:%d, want %s:%d", i, got.Address, got.Port, w.addr, w.port)
+		}
+	}
+}
+
+func TestAddressPortConflict(t *testing.T) {
+	_, err := loadString(t, `
+servers:
+  - name: asustor
+    address: 192.168.178.9:38833
+    port: 22
+`)
+	if err == nil {
+		t.Fatal("expected conflicting port error")
+	}
+}
+
+func TestSSHTimeoutDefault(t *testing.T) {
+	cfg, err := loadString(t, "servers:\n  - address: 10.0.0.1\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SSH.Timeout.AsDuration().Seconds() != 5 {
+		t.Fatalf("timeout = %v", cfg.SSH.Timeout.AsDuration())
+	}
+}
